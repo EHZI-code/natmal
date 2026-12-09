@@ -55,7 +55,8 @@ export default async function handler(req, res) {
     await mailer.sendMail({
       from: `"낱말장" <${gUser}>`,
       to: user.email,
-      subject: `낱말장 백업 ${dayText} · 낱말 ${words.length}개`,
+      // 제목을 늘 같게 해서 Gmail에서 한 대화로 묶이게 한다 (날짜와 낱말 수는 본문에)
+      subject: "낱말장 백업",
       html,
       attachments: [
         { filename: `natmal-backup-${day}.json`, content: json, contentType: "application/json" },
