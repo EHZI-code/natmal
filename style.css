@@ -370,3 +370,133 @@ html::-webkit-scrollbar { display: none; }
 .ptr { height: 0; overflow: hidden; display: flex; align-items: flex-end; justify-content: center; font-family: var(--sans); font-size: 12px; font-weight: 300; color: var(--muted); transition: height .2s; }
 .ptr.pulling { transition: none; }
 .ptr span { padding-bottom: 10px; }
+/* 자동 점검 안내: 문제가 있을 때만, 검색창 아래 연분홍 띠 */
+.health { background: var(--open); border-bottom: 1px solid var(--rule); padding-left: max(22px, env(safe-area-inset-left, 0px), calc((100% - var(--col)) / 2)); padding-right: max(22px, env(safe-area-inset-right, 0px), calc((100% - var(--col)) / 2)); padding-block: 14px 10px; }
+.h-item + .h-item { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--field); }
+.h-head { display: flex; align-items: baseline; gap: 8px; }
+.h-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--rose); position: relative; top: -2px; }
+.h-title { font-weight: 700; font-size: 15px; line-height: 1.4; }
+.h-head .act { margin-left: auto; white-space: nowrap; }
+.h-why { margin: 4px 0 0 14px; font-family: var(--sans); font-size: 12.5px; font-weight: 300; line-height: 1.55; color: var(--muted); }
+.h-steps { margin: 8px 0 0 14px; padding-left: 1.3em; font-family: var(--sans); font-size: 13px; line-height: 1.6; }
+.h-steps li + li { margin-top: 3px; }
+.h-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; font-family: var(--sans); font-size: 11.5px; font-weight: 300; color: var(--faint); }
+.h-foot .act { margin-left: 0; }
+.account .acc-guides { margin-top: 6px; display: flex; flex-direction: column; gap: 6px; }
+.account .acc-gt { margin-left: 0; font-size: 13px; color: var(--fg); font-weight: 400; }
+.account .acc-guide .h-why, .account .acc-guide .h-steps { margin-left: 12px; }
+
+/* 안내 제목: 점 없이 분홍 글씨로 */
+.h-dot { display: none; }
+.h-title { color: var(--rose); }
+.h-why, .h-steps { margin-left: 0; }
+/* 안내: 제목은 검정, 설명이 분홍 */
+.h-title { color: var(--fg); }
+.h-why { color: var(--rose); font-weight: 400; }
+/* 안내 사이 줄은 화면 끝까지 */
+.health { overflow-x: clip; }
+.h-item { position: relative; }
+.h-item + .h-item { border-top: 0; }
+.h-item + .h-item::before { content: ""; position: absolute; top: 0; left: -100vw; right: -100vw; height: 1px; background: var(--field); }
+/* 계정: 값은 명조, 설명은 작은 고딕 */
+.account .acc-note { margin: 5px 0 0; font-family: var(--sans); font-size: 12.5px; font-weight: 300; line-height: 1.55; color: var(--muted); }
+.account .acc-acts .act.on { color: var(--fg); font-weight: 400; }
+.account .acc-guide { margin-top: 8px; }
+.account .acc-guide .h-why, .account .acc-guide .h-steps { margin-left: 0; }
+.h-steps { color: var(--muted); }
+.account .acc-acts:first-child, .account .field-head + .acc-acts { margin-top: 4px; }
+
+/* 도움말 제목과 버튼 사이는 조금 넓게, 버튼 줄 사이와 버튼 사이는 조금 좁게 (백업 버튼도 같이) */
+.account .field-head + .acc-acts { margin-top: 6px; }
+.account .acc-acts { row-gap: 3px; column-gap: 10px; }
+/* 안내 고딕 설명 행간 1px 줄임 */
+.h-why { line-height: 18.4px; }
+.h-steps { line-height: 19.8px; }
+
+/* 알림 띠: 위 간격을 넓혀 위아래가 같아 보이게 */
+.health { padding-top: 17px; }
+/* 계정: 제목 아래 2px, 각 칸 위아래 1px씩 줄임 (닫기·로그아웃 줄은 그대로) */
+.account .editor { margin-top: 14px; }
+.account .field { padding: 16px 0 14px; }
+
+/* 두 번째 안내부터도 위 간격을 띠 맨 위와 같게 */
+.h-item + .h-item { padding-top: 18px; }
+
+/* ---------- 모은 낱말 보기 ---------- */
+.brand .count { border: 0; background: none; padding: 4px 0; cursor: pointer; font-family: var(--sans); font-weight: 300; color: var(--muted); }
+.brand .count:hover, .brand .count.on { color: var(--fg); }
+.brand .count.on { font-weight: 400; }
+.browse { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 14px; padding: 2px 0 12px; }
+.browse .b-f, .browse .b-s { display: flex; flex-wrap: wrap; gap: 3px 10px; }
+.browse .act { margin-left: 0; }
+.browse .act.on { color: var(--fg); font-weight: 400; }
+.more { padding: 18px 0 24px; text-align: center; font-family: var(--sans); font-size: 12px; font-weight: 300; color: var(--faint); }
+
+/* 제목 줄: 낱말 / 한자·한자 읽기·품사 묶음 단위로 줄바꿈 */
+.hmeta-g { display: inline-flex; align-items: baseline; flex-wrap: wrap; column-gap: 6px; min-width: 0; }
+.hmeta-g > * { line-height: 26px; }
+.hmeta-g .chips { align-self: center; line-height: 1; }
+
+/* 글씨 크기: 낱말 제목·계정 제목·알림 제목을 17px로 맞춤 */
+.hw { font-size: 17px; }
+.h-title { font-size: 17px; }
+
+/* 예문은 작은 고딕 */
+.ex { font-family: var(--sans); font-size: 13px; font-weight: 300; line-height: 1.6; }
+.ex mark { font-weight: 500; }
+/* 예문: 뜻 바로 아래 붙이고, 한자 읽기만큼 연하게 */
+.ex { margin-top: 4px; line-height: 1.5; color: var(--faint); }
+.senses:not(.one) + .ex { margin-top: 4px; }
+/* 고치기·다시 찾기 줄 위 간격 1px 줄임 */
+.card-foot { margin-top: 9px; }
+/* 실측: 뜻→예문 12px, 예문→고치기 15px → 각각 8px, 12px로 */
+.ex, .senses:not(.one) + .ex { margin-top: 0; }
+.card > .ex + .card-foot { margin-top: 6px; }
+.ex, .senses:not(.one) + .ex { margin-top: 1px; }
+/* 예문 글씨를 고치기 줄과 같은 12px로 */
+.ex { font-size: 12px; }
+/* 예문이 없거나 뜻이 비어 있어도 낱말→본문 11px, 본문→고치기 12px로 보이게 */
+.card > .senses + .card-foot { margin-top: 5px; }
+.card > .empty-sense { margin-top: 1px; }
+.card > .empty-sense + .card-foot { margin-top: 4px; }
+.hmeta-g { line-height: 26px; }
+.card-head > .hmeta-g { margin-bottom: -1px; }
+.hmeta-g:not(:has(.hanja)) .chips { position: relative; top: -1px; }
+.card > .empty-sense { margin-top: 0; } .card > .empty-sense + .card-foot { margin-top: 5px; }
+.card > .empty-sense + .card-foot { margin-top: 4px; }
+/* 뜻이 빈 카드도 낱말 글자 기준으로 다른 카드와 같은 간격(13px) */
+.card > .empty-sense { margin-top: 3px; }
+/* 한자는 기기와 상관없이 고딕으로 (나눔명조에는 한자 글꼴이 없어 기기마다 달라졌음) */
+.hanja, .hanja .hj, .hcur { font-family: var(--sans); }
+/* 뜻 고르기: 계정 칸과 같은 간격 (실측: 칸 위아래 17px, 머리 위아래 19px) */
+.card > .choices { margin-top: 11px; }
+.choice { padding: 12px 0 13px; }
+.choice:first-child { padding-top: 13px; }
+.account .editor { margin-top: 13px; }
+/* 알림 띠·연결 실패: 작은 고딕이 큰 명조 제목보다 튀어나와 보이지 않게 낱말 카드처럼 안으로 (실측: 카드는 제목 글자보다 3px 안쪽) */
+.h-why { margin-left: 3px; }
+.h-steps { margin-left: 1px; }
+.h-foot { padding-left: 3px; }
+.account .acc-guide .h-why, .account .acc-guide .h-steps { margin-left: 0; }
+/* 연결 실패의 '다시 시도' 줄: 계정의 닫기·로그아웃과 같은 버튼, 간격은 알림 띠의 마지막 줄과 같게 (실측 18px / 15px) */
+.health .h-down-foot { margin: 11px 0 1px 3px; }
+/* 연결 실패: '다시 시도'를 계정의 닫기·로그아웃처럼 위에 화면 끝까지 줄을 긋고 넣는다 */
+.health .h-down-foot { position: relative; margin: 14px 0 0 3px; padding-top: 10px; }
+.health .h-down-foot::before { content: ""; position: absolute; top: 0; left: -100vw; right: -100vw; height: 1px; background: var(--field); }
+.health .h-down-foot { padding-top: 12px; }
+/* 뜻 고르기 안내문: 늘 낱말 아래 줄에, 두 줄이 되면 작은 글씨에 맞는 줄 간격으로 */
+.card-head > .choose-note { flex-basis: 100%; line-height: 18.4px; }
+.card-head > .choose-note { line-height: 18px; margin-top: 4px; }
+.card > .choices { margin-top: 14px; }
+.card > .choices { margin-top: 15px; }
+/* 되돌림: 안내문은 낱말 옆 같은 줄에 (좁은 화면에서 넘어가면 작은 글씨 간격으로) */
+.card-head > .choose-note { flex-basis: auto; margin-top: 0; line-height: 18px; }
+.card > .choices { margin-top: 12px; }
+.card > .choices { margin-top: 13px; }
+/* 백업 알림의 버튼 줄: 계정의 백업 버튼과 같은 모양, 작은 글씨라 3px 안쪽 */
+.health .h-acts { display: flex; flex-wrap: wrap; gap: 3px 10px; margin: 5px 0 0 3px; }
+.health .h-acts .act { margin-left: 0; }
+.health .h-acts { margin-bottom: 1px; }
+.health .h-item:has(> .h-acts) + .h-foot { padding-top: 2px; }
+.health .h-acts { margin-bottom: 2px; }
+.health .h-acts { margin-bottom: 0; padding-bottom: 1px; }

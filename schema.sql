@@ -40,3 +40,19 @@ create trigger words_touch before update on public.words for each row execute fu
 do $$ begin
   alter publication supabase_realtime add table public.words;
 exception when duplicate_object then null; end $$;
+
+-- ---------- 점검 기록 (앱 위쪽 알림 띠용) ----------
+-- 매일 /api/cron이 결과를 한 줄(id=1)에 적고, 앱은 그 줄을 읽어 문제가 있으면 안내를 띄운다.
+-- 낱말 같은 개인 정보는 없고 '언제 점검했고 무엇이 됐는지'만 있어서, 공개용 키로도 읽을 수 있게 한다.
+-- 매일 깨우기 조회도 이 표를 읽는다 (words는 로그인하지 않은 사람에게 닫혀 있으므로).
+create table if not exists public.app_health (
+  id int primary key,
+  checked_at timestamptz,
+  db_ok boolean,
+  mail_ok boolean,
+  dict_ok boolean
+);
+alter table public.app_health enable row level security;
+drop policy if exists "health readable" on public.app_health;
+create policy "health readable" on public.app_health for select to anon, authenticated using (true);
+grant select on public.app_health to anon, authenticated;

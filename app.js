@@ -20,6 +20,13 @@
   let hj = null;             // 한자 풀이 {id, stack:[]}
   let accountOpen = false;
   let armedDelete = null;
+  let findOpen = null;       // '다시 찾기' 고르는 줄이 열린 카드
+  let browse = false;        // 모은 낱말 보기 (검색·분류·정렬)
+  let bFilter = "all";       // all | done | pick | empty
+  let bSort = "new";         // new | abc
+  let lookupDraft = "";      // 모음 보기로 넘어갈 때 찾기 칸에 있던 글
+  const PAGE = 60;
+  let shown = PAGE;          // 한 번에 그리는 카드 수 (아래로 내리면 더 그린다)
   const drafts = {};
 
   /* ---------- 날짜·문자 ---------- */
@@ -30,9 +37,23 @@
   const topOrder = () => (words.length ? Math.min(...words.map((w) => w.sort ?? 0)) - 1 : 0);
   const sortWords = () => words.sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0));
   const needsPick = (w) => Array.isArray(w.entries) && w.entries.length > 1 && (w.pick === null || w.pick === undefined);
+  const hasSense = (w) => !!(w.senses && w.senses.length);
+  const kindOf = (w) => needsPick(w) ? "pick" : hasSense(w) ? "done" : "empty";
+
+  // iPhone에서 글자 칸을 누를 때 화면이 확대되지 않게 (손가락으로 벌려 확대하는 건 그대로 된다)
+  if (/iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)) {
+    const vp = document.querySelector('meta[name="viewport"]');
+    if (vp && !/maximum-scale/.test(vp.content)) vp.content += ", maximum-scale=1";
+  }
 
   /* ---------- 시작 ---------- */
   boot();
+  // 데이터베이스가 멈췄거나 연결이 안 될 때 끝없이 기다리지 않도록
+  const TIMEOUT = 12000;
+  const withTimeout = (p) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), TIMEOUT))]);
+  let downReason = "";
+  function goDown(reason) { downReason = reason || ""; view = "down"; render(); }
+
   async function boot() {
     render();
     let cfg;
@@ -45,7 +66,9 @@
       if (s && view !== "app") startApp();
       if (!s) { view = "auth"; words = []; loaded = false; stopLive(); render(); }
     });
-    const { data } = await sb.auth.getSession();
+    let data;
+    try { ({ data } = await withTimeout(sb.auth.getSession())); }
+    catch (e) { goDown("timeout"); return; }
     session = data.session;
     if (session) startApp(); else { view = "auth"; render(); }
     loadHanjaData();
@@ -58,9 +81,162 @@
     view = "app"; loaded = false; render();
     await reload();
     startLive();
+    loadHealth();
   }
+
+  /* ---------- 자동 점검 결과 안내 ---------- */
+  // 매일 새벽 api/cron.js가 app_health 표에 점검 결과를 적는다. 문제가 있을 때만 검색창 아래에 안내를 띄운다.
+  let health = null, healthOpen = {}, healthHidden = false;
+  try { healthHidden = sessionStorage.getItem("natmal-health-hidden") === "1"; } catch (e) {}
+  async function loadHealth() {
+    try {
+      const { data, error } = await withTimeout(sb.from("app_health").select("*").eq("id", 1).maybeSingle());
+      health = error ? { missingTable: true } : (data || { never: true });
+    } catch (e) { health = null; }
+    if (accountOpen) render(); else renderHealth();
+  }
+  const VERCEL_ENV = "Vercel → natmal → Settings → Environment Variables";
+  const REDEPLOY = "Deployments → 맨 위 배포 ⋯ → Redeploy를 누릅니다. 눌리지 않으면 GitHub에서 README에 빈 줄 하나를 넣고 Commit을 누릅니다.";
+  // 문제별 안내. 점검 띠와 계정 화면의 '도움말'이 같은 내용을 쓴다.
+  const GUIDES = {
+    stale: {
+      title: "자동 점검이 멈췄을 때",
+      why: "이대로 두면 일주일 뒤 데이터베이스가 멈춰 앱이 열리지 않을 수 있습니다. 모은 낱말은 안전합니다.",
+      steps: [
+        "Vercel → natmal → Settings → Cron Jobs에서 /api/cron이 켜져 있는지 확인합니다.",
+        `${VERCEL_ENV}에 SUPABASE_SERVICE_ROLE_KEY가 있는지 확인합니다. 없거나 바꿨다면 넣고 다시 배포합니다.`,
+        "natmal-jade.vercel.app/api/cron 을 열어 \"recorded\":true가 나오는지 봅니다. 나오면 앱을 새로 열었을 때 이 안내가 사라집니다.",
+      ],
+    },
+    paused: {
+      title: "앱이 열리지 않을 때",
+      why: "'연결하지 못했습니다'가 뜨거나 계속 불러오기만 하면 데이터베이스가 일시정지된 경우가 많습니다. 모은 낱말은 안전합니다.",
+      steps: [
+        "supabase.com 대시보드에서 natmal 프로젝트가 Paused인지 봅니다.",
+        "Paused라면 프로젝트를 누르고 Resume project(또는 Restore project)를 누릅니다.",
+        "몇 분 뒤 낱말장을 열고 ( ) 로고를 눌러 새로고침합니다.",
+      ],
+    },
+    mail: {
+      title: "메일 백업이 멈췄을 때",
+      why: "Google 비밀번호를 바꾸거나 2단계 인증을 끈 것 같네요. 모은 낱말은 안전합니다.",
+      steps: [
+        "myaccount.google.com/apppasswords 에서 앱 비밀번호를 새로 만듭니다.",
+        `${VERCEL_ENV}에서 GMAIL_APP_PASSWORD 값을 새 비밀번호로 바꿉니다.`,
+        REDEPLOY,
+      ],
+    },
+    dict: {
+      title: "뜻 찾기가 멈췄을 때",
+      why: "표준국어대사전 키가 통하지 않습니다. 이미 모은 낱말과 뜻은 그대로입니다.",
+      steps: [
+        "stdict.korean.go.kr 에 로그인해 오픈 API 키 상태를 확인하고, 막혔으면 새로 받습니다.",
+        `${VERCEL_ENV}에서 STDICT_KEY 값을 바꿉니다.`,
+        REDEPLOY,
+      ],
+    },
+  };
+  function healthIssues() {
+    if (!health || health.missingTable) return [];
+    const age = health.checked_at ? (Date.now() - Date.parse(health.checked_at)) / 86400000 : Infinity;
+    if (health.never || age > 3) {
+      // 점검이 멈췄으면 다른 결과는 오래된 것이라 보여 주지 않는다
+      return [Object.assign({}, GUIDES.stale, { title: health.never ? "자동 점검이 아직 한 번도 돌지 않았습니다" : `자동 점검이 ${Math.floor(age)}일째 멈춰 있습니다` })];
+    }
+    const out = [];
+    if (health.mail_ok === false) out.push(Object.assign({}, GUIDES.mail, { title: "메일 백업이 멈췄습니다" }));
+    if (health.dict_ok === false) out.push(Object.assign({}, GUIDES.dict, { title: "뜻 찾기가 멈췄습니다" }));
+    return out;
+  }
+  // 계정 페이지 '점검' 칸에 보일 한 줄
+  function healthSummary() {
+    if (!health) return ["점검 기록을 불러오는 중입니다."];
+    if (health.missingTable) return ["점검 기록을 읽지 못했습니다."];
+    if (health.never) return ["아직 점검한 기록이 없습니다."];
+    const age = (Date.now() - Date.parse(health.checked_at)) / 86400000;
+    if (age > 3) return [`자동 점검이 ${Math.floor(age)}일째 멈춰 있습니다.`];
+    const items = [
+      ["데이터베이스", health.db_ok, "데이터베이스의 응답이 없습니다", "데이터베이스"],
+      ["메일 백업", health.mail_ok, "메일 백업이 멈췄습니다", "메일 백업이 설정되지 않았습니다"],
+      ["뜻 찾기", health.dict_ok, "뜻 찾기가 멈췄습니다", "뜻 찾기가 설정되지 않았습니다"],
+    ];
+    const ok = items.filter((x) => x[1] === true || (x[0] === "데이터베이스" && x[1] !== false)).map((x) => `${x[0]} 정상`);
+    const bad = items.filter((x) => x[1] === false).map((x) => x[2])
+      .concat(items.filter((x) => x[1] == null && x[0] !== "데이터베이스").map((x) => x[3]));
+    if (!bad.length) return ["모두 문제없습니다."];
+    return [ok.join(" · "), bad.join(" · ")].filter(Boolean);
+  }
+  // ---------- 백업 알림 ----------
+  // 자동 메일 백업은 하지 않는다. 마지막 백업(메일 또는 JSON 내려받기) 뒤 한 달이 지났고 그사이 낱말이 바뀌었으면 백업하라고 알린다.
+  // 마지막 백업 시각과 그때 낱말의 지문은 로그인 계정 정보(user_metadata)에 둔다. 여러 기기에서 같이 보인다.
+  const BACKUP_DAYS = 30;
+  function wordsSig() {
+    const str = JSON.stringify(words.slice().sort((a, b) => (a.id < b.id ? -1 : 1)).map((w) => [w.id, wordToBody(w)]));
+    let h = 5381;
+    for (let i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0;
+    return words.length + ":" + (h >>> 0).toString(36);
+  }
+  const backupMeta = () => (session && session.user && session.user.user_metadata) || {};
+  async function markBackup() {
+    try { const { data } = await sb.auth.updateUser({ data: { natmal_backup_at: Date.now(), natmal_backup_sig: wordsSig() } }); if (data && data.user && session) session.user = data.user; } catch (e) {}
+    render();
+  }
+  function backupDue() {
+    if (!loaded || !words.length) return null;
+    const m = backupMeta(), DAY = 86400000;
+    if (m.natmal_backup_at) {
+      const days = Math.floor((Date.now() - m.natmal_backup_at) / DAY);
+      return days >= BACKUP_DAYS && m.natmal_backup_sig !== wordsSig() ? { days } : null;
+    }
+    const first = Math.min(...words.map((w) => w.createdAt || Date.now()));
+    return Date.now() - first >= BACKUP_DAYS * DAY ? { never: true } : null;
+  }
+  const fmtTime = (t) => { const d = new Date(t); return `${z(d.getHours())}:${z(d.getMinutes())}`; };
+  const stepsHTML = (steps) => `<ol class="h-steps">${steps.map((x) => `<li>${esc(x)}</li>`).join("")}</ol>`;
+  function renderHealth() {
+    const box = $("#health");
+    if (view === "down") {
+      // 연결 실패 화면도 알림 띠와 같은 모양으로
+      const g = GUIDES.paused;
+      box.hidden = false;
+      box.innerHTML = `<div class="h-item">
+        <div class="h-head"><span class="h-title">연결하지 못했습니다</span></div>
+        <p class="h-why">데이터베이스(Supabase)의 응답이 없습니다. 모은 낱말은 그대로 남아 있습니다.</p>
+        ${stepsHTML(["인터넷 연결을 확인하고 ‘다시 시도’를 누릅니다.", g.steps[0], g.steps[1], "몇 분 뒤 ‘다시 시도’를 누릅니다."])}
+      </div>
+      <footer class="card-foot h-down-foot"><button class="btn btn-ghost" data-hact="retry" type="button">다시 시도</button></footer>`;
+      return;
+    }
+    const show = view === "app" && !healthHidden && !accountOpen;
+    const issues = show ? healthIssues() : [];
+    const due = show ? backupDue() : null;
+    box.hidden = !issues.length && !due;
+    if (box.hidden) { box.innerHTML = ""; return; }
+    const backupItem = due ? `<div class="h-item">
+        <div class="h-head"><span class="h-title">${due.never ? "아직 백업한 적이 없습니다" : "백업한 지 한 달이 지났습니다"}</span></div>
+        <p class="h-why">${due.never ? "혹시 모를 일에 대비해 모은 낱말을 한 번 백업해 두세요." : "그사이 모은 낱말이 있어요. 혹시 모를 일에 대비해 백업해 두세요."}</p>
+        <div class="acc-acts h-acts"><button class="act" data-hact="bk-mail" type="button"${mailBusy ? " disabled" : ""}>${mailBusy ? "보내는 중…" : "메일로 백업 보내기"}</button><button class="act" data-hact="bk-json" type="button">백업 파일 내려받기 (JSON)</button></div>
+      </div>` : "";
+    box.innerHTML = backupItem + issues.map((it, i) => `<div class="h-item">
+        <div class="h-head"><span class="h-title">${esc(it.title)}</span>
+          <button class="act" data-hact="toggle" data-i="${i}" type="button">${healthOpen[i] === false ? "방법 보기" : "접기"}</button></div>
+        <p class="h-why">${esc(it.why)}</p>
+        ${healthOpen[i] === false ? "" : stepsHTML(it.steps)}
+      </div>`).join("") +
+      `<div class="h-foot"><span>${issues.length && health && health.checked_at ? "마지막 점검 " + fmtDate(Date.parse(health.checked_at)) : ""}</span><button class="act" data-hact="close" type="button">오늘은 숨기기</button></div>`;
+  }
+  $("#health").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-hact]"); if (!b) return;
+    if (b.dataset.hact === "retry") { location.reload(); return; }
+    if (b.dataset.hact === "bk-mail") { accountAction("acc-mail", b); return; }
+    if (b.dataset.hact === "bk-json") { accountAction("acc-json", b); return; }
+    if (b.dataset.hact === "toggle") { healthOpen[b.dataset.i] = healthOpen[b.dataset.i] === false; renderHealth(); }
+    if (b.dataset.hact === "close") { healthHidden = true; try { sessionStorage.setItem("natmal-health-hidden", "1"); } catch (err) {} renderHealth(); }
+  });
   async function reload() {
-    const { data, error } = await sb.from("words").select("id, body, sort, created_at").order("sort", { ascending: true });
+    let data, error;
+    try { ({ data, error } = await withTimeout(sb.from("words").select("id, body, sort, created_at").order("sort", { ascending: true }))); }
+    catch (e) { goDown("timeout"); return; }
     if (error) { notice("낱말을 불러오지 못했습니다. 잠시 뒤 새로 열어 주세요."); loaded = true; render(); return; }
     words = data.map(rowToWord);
     sortWords(); loaded = true; render();
@@ -220,17 +396,36 @@
   const naver = (q) => "https://ko.dict.naver.com/#/search?query=" + encodeURIComponent(q);
   const urimal = (q) => "https://opendict.korean.go.kr/search/searchResult?query=" + encodeURIComponent(q);
   const stdictLink = (q) => "https://stdict.korean.go.kr/search/searchResult.do?searchKeyword=" + encodeURIComponent(q);
+  const google = (q) => "https://www.google.com/search?q=" + encodeURIComponent(q + " 뜻");
   const naverHanja = (c) => "https://hanja.dict.naver.com/#/search?query=" + encodeURIComponent(c);
   const cnt = (n) => `<span class="cnt"><span class="pr">(</span>${n}<span class="pr">)</span></span>`;
 
+  // 예문 속 낱말 강조. 끝 음절이 어미와 합쳐진 꼴(무량하+ㄴ→무량한, 양양하+였→양양했)도 찾는다
+  const reEsc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const sameInitial = (syl) => {
+    const code = syl.charCodeAt(0) - 0xac00;
+    if (code < 0 || code > 11171) return reEsc(syl);
+    const a = 0xac00 + Math.floor(code / 588) * 588;
+    return `[${String.fromCharCode(a)}-${String.fromCharCode(a + 587)}]`;
+  };
   function highlight(text, w) {
-    let html = esc(text);
-    const keys = [w.raw, w.headword, (w.headword || "").replace(/다$/, "")].filter(Boolean).sort((a, b) => b.length - a.length);
-    for (const k of keys) {
-      const ek = esc(k);
-      if (ek && html.includes(ek)) { html = html.split(ek).join("<mark>" + ek + "</mark>"); break; }
+    const hw = w.headword || "", stem = /다$/.test(hw) ? hw.slice(0, -1) : "";
+    const keys = [w.raw, hw, stem].filter((k) => k && k.length > 0).sort((a, b) => b.length - a.length);
+    const pats = keys.map(reEsc);
+    if (stem) {
+      const syl = Array.from(stem), last = syl.pop(), pre = syl.join("");
+      // 한 음절 줄기(쓰다→써)는 어절 첫머리에서만
+      pats.push(pre ? reEsc(pre) + sameInitial(last) : "(?<![\\p{L}])" + sameInitial(last));
     }
-    return html;
+    for (const p of pats) {
+      const re = new RegExp(p, "gu");
+      if (!re.test(text)) continue;
+      re.lastIndex = 0;
+      let out = "", at = 0, m;
+      while ((m = re.exec(text))) { out += esc(text.slice(at, m.index)) + "<mark>" + esc(m[0]) + "</mark>"; at = m.index + m[0].length; if (!m[0]) re.lastIndex++; }
+      return out + esc(text.slice(at));
+    }
+    return esc(text);
   }
   const chipsHTML = (e) => {
     const c = [];
@@ -241,7 +436,7 @@
   const sensesHTML = (senses) => `<ol class="senses${senses.length === 1 ? " one" : ""}">${senses.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>`;
   const hanjaButtons = (str, word) => Array.from(str).map((ch, i) => isHan(ch) ? `<button class="hj" type="button" data-act="hanja" data-c="${esc(ch)}" data-r="${esc(sylAt(word, str, i))}" aria-label="${esc(ch)} 한자 풀이">${esc(ch)}</button>` : esc(ch)).join("");
   const supOf = (w) => {
-    if (!Array.isArray(w.entries) || w.entries.length < 2 || w.pick == null) return "";
+    if (!Array.isArray(w.entries) || w.entries.length < 2 || w.pick == null || w.pick < 0) return "";
     const n = (w.entries[w.pick] && w.entries[w.pick].supNo) || w.pick + 1;
     return `<sup class="sn">${n}</sup>`;
   };
@@ -340,8 +535,14 @@
     const hjOpen = !isExample && hj && hj.id === w.id && !picking;
     const open = openId === w.id && !isExample && !picking && !hjOpen;
     const others = Array.isArray(w.entries) && w.entries.length > 1;
-    const links = `<a href="${naver(w.headword)}" target="_blank" rel="noopener">네이버</a>
-        <a href="${urimal(w.headword)}" target="_blank" rel="noopener">우리말샘</a>`;
+    const q = picking ? w.raw : w.headword;
+    const finding = findOpen === w.id;
+    const findActs = `<button class="btn btn-ghost" data-act="findclose" type="button">닫기</button>
+        <button class="btn btn-ghost" data-act="relookup" type="button">표준국어대사전</button>
+        <a href="${naver(q)}" target="_blank" rel="noopener">네이버</a>
+        <a href="${urimal(q)}" target="_blank" rel="noopener">우리말샘</a>
+        <a href="${google(q)}" target="_blank" rel="noopener">구글</a>`;
+    const findBtn = `<button class="btn btn-ghost" data-act="findopen" type="button">다시 찾기</button>`;
     let acts;
     if (hjOpen) {
       const cur = hj.stack[hj.stack.length - 1].c, prev = hj.stack[hj.stack.length - 2];
@@ -350,22 +551,26 @@
         <a href="${naverHanja(cur)}" target="_blank" rel="noopener">네이버 한자사전</a>`;
     } else if (open) acts = `<button class="btn btn-ghost" data-act="cancel" type="button">취소</button>
         <button class="btn btn-ghost btn-strong" data-act="save" type="button">저장</button>`;
-    else if (picking) acts = (needsPick(w) ? "" : `<button class="btn btn-ghost" data-act="pickclose" type="button">닫기</button>`) + links;
-    else acts = `<button class="btn btn-ghost" data-act="edit" type="button">${!(w.senses && w.senses.length) ? "뜻 넣기" : w.example ? "고치기" : "예문 넣기"}</button>
+    else if (finding) acts = findActs;
+    else if (picking) acts = (needsPick(w) ? "" : `<button class="btn btn-ghost" data-act="pickclose" type="button">닫기</button>`)
+        + `<button class="btn btn-ghost" data-act="own" type="button">직접 적기</button>` + findBtn;
+    else acts = `<button class="btn btn-ghost" data-act="edit" type="button">고치기</button>
         ${others ? `<button class="btn btn-ghost" data-act="pickopen" type="button">다른 뜻${cnt(w.entries.length)}</button>` : ""}
-        <button class="btn btn-ghost" data-act="relookup" type="button">다시 찾기</button>
-        ${links}`;
+        ${findBtn}`;
     const foot = isExample ? "" : `<footer class="card-foot">${acts}<span class="date">${fmtDate(w.createdAt)}</span></footer>`;
     const headHanja = !picking && w.hanja ? `<span class="hanja">${hanjaButtons(w.hanja, w.headword)}</span>${partsText(w.hanja, w.headword)}` : "";
+    const headMeta = picking ? `<span class="choose-note">여러 뜻 가운데 찾고 있던 것을 골라 보세요.</span>`
+      : (headHanja || chipsHTML(w)) ? `<div class="hmeta-g">${headHanja}<div class="chips">${chipsHTML(w)}</div></div>` : "";
     return `<article class="card${isExample ? " example" : ""}${open || picking || hjOpen ? " open" : ""}" data-id="${esc(w.id)}">
       ${isExample ? `<div class="label-ex">예시 카드</div>` : ""}
-      <div class="card-head"><h2 class="hw">${esc(picking ? w.raw : w.headword)}${picking ? "" : supOf(w)}</h2>${headHanja}${picking ? `<span class="choose-note">여러 뜻 가운데 찾고 있던 것을 골라 보세요.</span>` : `<div class="chips">${chipsHTML(w)}</div>`}${order}</div>
+      <div class="card-head"><h2 class="hw">${esc(picking ? w.raw : w.headword)}${picking ? "" : supOf(w)}</h2>${headMeta}${order}</div>
       ${body}${open ? editorHTML(w) : ""}${hjOpen ? hanjaPanelHTML() : ""}${foot}
     </article>`;
   }
 
   /* ---------- 계정 ---------- */
   let pwBusy = false, mailBusy = false;
+  let guideSel = null;
   function accountHTML() {
     const times = words.map((w) => w.createdAt).filter(Boolean);
     const first = times.length ? Math.min(...times) : null, last = times.length ? Math.max(...times) : null;
@@ -383,7 +588,13 @@
           ${first ? `<div class="acc-s"><span>처음 기록 ${fmtDate(first)}</span><span>마지막 기록 ${fmtDate(last)}</span></div>` : ""}</div>
         <div class="field"><div class="field-head"><span class="flabel">백업</span></div>
           <div class="acc-v">모은 낱말을 내 메일로 보내 두거나 파일로 내려받습니다. 되살릴 때는 백업 파일을 불러오세요. 이미 있는 낱말은 건너뜁니다.</div>
+          <div class="acc-s"><span>${backupMeta().natmal_backup_at ? "마지막 백업 " + fmtDate(backupMeta().natmal_backup_at) : "아직 백업한 적이 없습니다"}</span><span>한 달이 지나고 바뀐 낱말이 있으면 알려 드립니다</span></div>
           <div class="acc-acts"><button class="act" data-act="acc-mail" type="button"${mailBusy ? " disabled" : ""}>${mailBusy ? "보내는 중…" : "메일로 백업 보내기"}</button><button class="act" data-act="acc-json" type="button">백업 파일 내려받기 (JSON)</button><button class="act" data-act="acc-csv" type="button">표로 내려받기 (CSV)</button><button class="act" data-act="acc-import" type="button">백업 불러오기</button></div></div>
+        <div class="field"><div class="field-head"><span class="flabel">점검과 도움말</span></div>
+          <div class="acc-v">${healthSummary().map(esc).join("<br>")}</div>
+          ${health && health.checked_at ? `<div class="acc-s"><span>마지막 점검 ${fmtDate(Date.parse(health.checked_at))} ${fmtTime(Date.parse(health.checked_at))}</span><span>매일 아침 6시쯤 점검</span></div>` : ""}
+          <div class="acc-acts">${Object.keys(GUIDES).map((k) => `<button class="act${guideSel === k ? " on" : ""}" data-act="acc-guide" data-k="${k}" type="button" aria-expanded="${guideSel === k}">${esc(GUIDES[k].title)}</button>`).join("")}</div>
+          ${guideSel ? `<div class="acc-guide"><p class="h-why">${esc(GUIDES[guideSel].why)}</p>${stepsHTML(GUIDES[guideSel].steps)}</div>` : ""}</div>
         <div class="field"><div class="field-head"><label for="newpw">비밀번호 바꾸기</label><button class="act" data-act="acc-pw" type="button"${pwBusy ? " disabled" : ""}>${pwBusy ? "바꾸는 중…" : "바꾸기"}</button></div>
           <input id="newpw" type="password" autocomplete="new-password" placeholder="새 비밀번호 (6자 이상)"></div>
       </div>
@@ -402,10 +613,12 @@
 
   async function accountAction(act, b) {
     if (act === "acc-close") { accountOpen = false; render(); return; }
+    if (act === "acc-guide") { guideSel = guideSel === b.dataset.k ? null : b.dataset.k; render(); return; }
     if (act === "acc-logout") { await sb.auth.signOut(); accountOpen = false; return; }
     if (act === "acc-json") {
       saveFile(`낱말장-백업-${stamp()}.json`, JSON.stringify({ app: "natmal", version: 2, exportedAt: new Date().toISOString(), words }, null, 2), "application/json");
       toast("백업 파일을 내려받았습니다.");
+      markBackup();
     }
     if (act === "acc-csv") {
       const q = (v) => '"' + String(v ?? "").replace(/"/g, '""') + '"';
@@ -424,6 +637,7 @@
       } catch (e) { ok = false; }
       mailBusy = false; render();
       toast(ok ? `${to}로 백업을 보냈습니다.` : "메일을 보내지 못했습니다. 잠시 뒤 다시 시도해 주세요.");
+      if (ok) markBackup();
       return;
     }
     if (act === "acc-import") { $("#import-input").value = ""; $("#import-input").click(); }
@@ -565,11 +779,13 @@
   /* ---------- 화면 ---------- */
   function render() {
     const inApp = view === "app";
+    if (!inApp && view !== "down") { const hb = $("#health"); if (hb) hb.hidden = true; }
     $("#headtools").hidden = !inApp;
     $("#searchband").hidden = !inApp;
     const list = $("#list");
 
     if (view === "boot") { list.innerHTML = `<div class="empty"><p>불러오는 중…</p></div>`; return; }
+    if (view === "down") { list.innerHTML = ""; renderHealth(); return; }
     if (view === "setup") {
       list.innerHTML = `<div class="empty"><p>아직 연결이 끝나지 않았습니다. Vercel의 환경 변수 SUPABASE_URL, SUPABASE_ANON_KEY를 확인해 주세요.</p></div>`;
       return;
@@ -583,24 +799,45 @@
     }
 
     const qRaw = $("#q").value.trim();
-    const multi = SEP.test(qRaw);
+    const multi = !browse && SEP.test(qRaw);
     const q = multi ? "" : qRaw;
-    const filtered = q ? words.filter((w) => [w.raw, w.headword, w.standard, ...(w.senses || []), w.example].join(" ").includes(q)) : words;
+    const hay = (w) => [w.raw, w.headword, w.hanja, w.standard, ...(w.senses || []), w.example].join(" ");
+    let filtered;
+    if (browse) {
+      filtered = words.filter((w) => (bFilter === "all" || kindOf(w) === bFilter) && (!q || hay(w).includes(q)));
+      if (bSort === "abc") filtered = filtered.slice().sort((a, b) => (a.headword || a.raw).localeCompare(b.headword || b.raw, "ko"));
+      else filtered = filtered.slice().sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    } else filtered = q ? words.filter((w) => hay(w).includes(q)) : words;
     let html = "";
-    if (!q) html += pending.map((p) => `<article class="card pending"><h2 class="hw">${esc(p.raw)}</h2><span class="dots">뜻을 찾는 중…</span></article>`).join("");
+    if (!q && !browse) html += pending.map((p) => `<article class="card pending"><h2 class="hw">${esc(p.raw)}</h2><span class="dots">뜻을 찾는 중…</span></article>`).join("");
 
     const count = $("#count");
+    count.classList.toggle("on", browse);
+    count.setAttribute("aria-expanded", String(browse));
     if (!loaded) count.textContent = "불러오는 중";
+    else if (browse) count.textContent = `모은 낱말 ${words.length}개`;
     else if (multi) count.innerHTML = `${qRaw.split(SEP).filter(Boolean).length}개의 낱말을 한 번에 찾아봅니다.`;
     else if (!words.length && !pending.length) {
       count.textContent = "아직 모아 둔 낱말이 없습니다.";
       html += `<div class="empty"><p>낯선 낱말을 발견했다면 이곳에 모아 보세요. 낱말의 여러 뜻 중 기억하고 싶은 뜻을 골라 보세요. 전에 쓰던 낱말장이 있다면 ‘계정’에서 백업을 불러올 수 있습니다.</p></div>`;
     } else if (q) count.textContent = filtered.length ? "이미 모아 둔 낱말입니다. 필요하다면 뜻을 다시 살펴보세요." : "아직 모으지 않은 낱말입니다. 찾기를 눌러 뜻을 찾아보세요.";
-    else {
-      const toPick = words.filter(needsPick).length;
-      count.innerHTML = `모은 낱말 ${words.length}개` + (toPick ? ` · <span class="long">뜻을 고르지 않은 낱말</span><span class="short">고를 뜻</span> ${toPick}개` : "");
+    else count.textContent = `모은 낱말 ${words.length}개`;
+
+    // 모음 보기: 분류와 정렬
+    const bar = $("#browse");
+    bar.hidden = !browse;
+    if (browse) {
+      const n = { all: words.length, done: 0, pick: 0, empty: 0 };
+      words.forEach((w) => n[kindOf(w)]++);
+      const f = (k, label) => `<button class="act${bFilter === k ? " on" : ""}" data-bf="${k}" type="button" aria-pressed="${bFilter === k}">${label} ${n[k]}</button>`;
+      const o = (k, label) => `<button class="act${bSort === k ? " on" : ""}" data-bs="${k}" type="button" aria-pressed="${bSort === k}">${label}</button>`;
+      bar.innerHTML = `<div class="b-f">${f("all", "전체")}${f("done", "뜻 찾은 낱말")}${f("pick", "뜻 고를 낱말")}${f("empty", "뜻 없는 낱말")}</div><div class="b-s">${o("new", "최신순")}${o("abc", "가나다순")}</div>`;
+      if (loaded && !filtered.length) html += `<div class="empty"><p>${q ? "맞는 낱말이 없습니다." : "이 분류에는 아직 낱말이 없습니다."}</p></div>`;
     }
-    if (loaded) html += filtered.map((w) => cardHTML(w, words.indexOf(w), words.length, false)).join("");
+    // 낱말이 아주 많아도 느려지지 않게 앞에서부터 조금씩 그린다
+    const page = filtered.slice(0, shown);
+    if (loaded) html += page.map((w) => cardHTML(w, words.indexOf(w), words.length, false)).join("");
+    if (loaded && filtered.length > page.length) html += `<div class="more" id="more">낱말을 더 불러오는 중…</div>`;
     if (accountOpen) html = accountHTML() + html;
 
     // 열려 있는 입력칸의 글과 커서는 다시 그려도 남긴다
@@ -612,10 +849,30 @@
     if (pwVal && $("#newpw")) $("#newpw").value = pwVal;
     if (focusId) { const el = document.getElementById(focusId); if (el) { el.focus(); if (sel && el.setSelectionRange) el.setSelectionRange(sel[0], sel[1]); } }
     list.querySelectorAll(".editor textarea").forEach(grow);
+    renderHealth();
+    watchMore();
 
-    $("#arrange").hidden = !words.length || !!q;
+    $("#arrange").hidden = !words.length || !!q || browse;
     $("#arrange").textContent = arranging ? "정리 끝" : "정리하기";
-    $("#go").textContent = q && words.some((w) => w.raw === q || w.headword === q) ? "보기" : "찾기";
+    $("#go").textContent = browse ? "닫기" : q && words.some((w) => w.raw === q || w.headword === q) ? "보기" : "찾기";
+    $("#q").placeholder = browse ? "모은 낱말에서 찾기" : "낱말을 적고 뜻을 찾아보세요.";
+  }
+
+  let moreObs = null;
+  function watchMore() {
+    const m = $("#more");
+    if (!m) return;
+    if (!("IntersectionObserver" in window)) { shown += PAGE; return; }
+    if (!moreObs) moreObs = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { moreObs.disconnect(); shown += PAGE; render(); } }, { rootMargin: "600px 0px" });
+    moreObs.disconnect(); moreObs.observe(m);
+  }
+  function setBrowse(on) {
+    if (on === browse) return;
+    const qi = $("#q");
+    if (on) { lookupDraft = qi.value; qi.value = ""; accountOpen = false; arranging = false; }
+    else { qi.value = lookupDraft; lookupDraft = ""; }
+    browse = on; shown = PAGE; findOpen = null;
+    render(); window.scrollTo({ top: 0 });
   }
 
   /* ---------- 알림 ---------- */
@@ -631,7 +888,8 @@
   }
   let flashTimer;
   function flash(id) {
-    const el = document.querySelector(`.card[data-id="${CSS.escape(id)}"]`);
+    let el = document.querySelector(`.card[data-id="${CSS.escape(id)}"]`);
+    if (!el) { const k = words.findIndex((w) => w.id === id); if (k >= shown) { shown = k + PAGE; render(); el = document.querySelector(`.card[data-id="${CSS.escape(id)}"]`); } }
     if (!el) return;
     el.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "nearest" });
     el.classList.add("flash"); clearTimeout(flashTimer);
@@ -674,12 +932,20 @@
   /* ---------- 입력 ---------- */
   $("#search-form").addEventListener("submit", (e) => {
     e.preventDefault();
+    if (browse) { if (e.submitter && e.submitter.id === "go") setBrowse(false); else $("#q").blur(); return; }
     const parts = $("#q").value.split(SEP).map((s) => s.trim()).filter(Boolean);
     if (parts.length > 1) lookupMany(parts); else lookup(parts[0] || "");
   });
-  $("#q").addEventListener("input", render);
+  $("#q").addEventListener("input", () => { shown = PAGE; render(); });
+  $("#count").addEventListener("click", () => { if (loaded) setBrowse(!browse); });
+  $("#browse").addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.bf) bFilter = b.dataset.bf;
+    if (b.dataset.bs) bSort = b.dataset.bs;
+    shown = PAGE; render();
+  });
   $("#arrange").addEventListener("click", () => { arranging = !arranging; armedDelete = null; render(); });
-  $("#account").addEventListener("click", () => { accountOpen = !accountOpen; render(); if (accountOpen) window.scrollTo({ top: 0 }); });
+  $("#account").addEventListener("click", () => { accountOpen = !accountOpen; if (accountOpen && browse) setBrowse(false); render(); if (accountOpen) window.scrollTo({ top: 0 }); });
 
   $("#list").addEventListener("submit", (e) => {
     if (e.target.id !== "auth-form") return;
@@ -698,6 +964,7 @@
   $("#list").addEventListener("click", (e) => {
     const b = e.target.closest("button[data-act]"); if (!b) return;
     const act = b.dataset.act;
+    if (act === "retry") { location.reload(); return; }
     if (act.startsWith("au-")) { if (b.type !== "submit") { e.preventDefault(); if (!authBusy) authAction(act); } return; }
     if (act.startsWith("acc-")) { accountAction(act, b); return; }
     const card = b.closest(".card"); const id = card && card.dataset.id;
@@ -718,9 +985,17 @@
       patchWord(id, Object.assign(entryFields(entry), { pick: k }));
       toast(`‘${entry.headword}’의 ${entry.supNo || k + 1}번 뜻으로 적어 두었습니다.`);
     }
-    else if (act === "pickopen") { pickOpen = id; openId = null; hj = null; render(); }
+    else if (act === "pickopen") { pickOpen = id; openId = null; hj = null; findOpen = null; render(); }
+    else if (act === "own") {
+      // 사전의 뜻 가운데 맞는 게 없을 때: 고르지 않고 뜻을 직접 적는다
+      pickOpen = null; findOpen = null; hj = null; openId = id;
+      patchWord(id, { headword: w.raw, hanja: "", pos: "", kind: "", region: "", standard: "", senses: [], pick: -1 });
+      setTimeout(() => { const t = document.getElementById("sn-" + id); if (t) t.focus(); }, 0);
+    }
+    else if (act === "findopen") { findOpen = id; render(); }
+    else if (act === "findclose") { findOpen = null; render(); }
     else if (act === "pickclose") { pickOpen = null; render(); }
-    else if (act === "edit") { openId = openId === id ? null : id; hj = null; render(); }
+    else if (act === "edit") { openId = openId === id ? null : id; hj = null; findOpen = null; render(); }
     else if (act === "cancel") { delete drafts[id]; openId = null; render(); }
     else if (act === "save") {
       const d = drafts[id] || {};
@@ -730,7 +1005,7 @@
       delete drafts[id]; openId = null;
       if (Object.keys(fields).length) { patchWord(id, fields); toast("낱말을 적어 두었습니다."); } else render();
     }
-    else if (act === "relookup") relookup(id);
+    else if (act === "relookup") { findOpen = null; relookup(id); }
     else if (act === "up" && i > 0) swap(i, i - 1);
     else if (act === "down" && i < words.length - 1) swap(i, i + 1);
     else if (act === "top" && i > 0) patchWord(id, { sort: topOrder() });

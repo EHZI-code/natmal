@@ -1,6 +1,6 @@
 // 홈 화면 앱용 서비스 워커: 화면 파일과 한자 데이터는 저장해 두고 빨리 연다.
 // 사전·로그인·저장(/api, Supabase)은 늘 인터넷으로 묻는다.
-const CACHE = "natmal-v2";
+const CACHE = "natmal-v3";
 const SHELL = ["/", "/index.html", "/style.css", "/app.js", "/manifest.webmanifest", "/icon-192.png", "/apple-touch-icon.png"];
 
 self.addEventListener("install", (e) => {
